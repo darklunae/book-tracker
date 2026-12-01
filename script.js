@@ -21,6 +21,29 @@ Vue дозволяє створити багаторазовий компоне�
 а CSS-перехід плавно змінює ширину смуги протягом 0,4 секунди.
 */
 
+/*
+Практична робота №13.
+Реалізовано клієнтську маршрутизацію через location.hash
+без використання Vue Router.
+
+Маршрути:
+ /               — список усіх книг;
+ /books/:id      — деталі та оцінювання книги;
+ /status/:status — фільтрація книг за статусом;
+ /add            — додавання книги;
+ /search         — пошук книг через API.
+
+Функція matchRoute() визначає маршрут і його параметри.
+View-функції змінюють реактивний стан, а Vue відображає
+відповідний вміст у спільному контейнері #app.
+Подія hashchange забезпечує оновлення сторінки під час
+переходів, зокрема кнопками браузера «Назад» і «Вперед».
+
+Повторно використано компонент BookRow та функції роботи
+з IndexedDB. Для невідомого маршруту передбачено сторінку
+«Не знайдено» з посиланням на головну.
+*/
+
 console.log('script.js підключено');
 
 // Ключ для збереження власного списку книг
@@ -331,11 +354,17 @@ const BookRow = {
             :class="{ unread: status !== 'completed' }"
             :data-pages="pages"
         >
-            <h3>{{ title }}</h3>
+            <h3>
+                <a :href="'#/books/' + id" data-link>
+                    {{ title }}
+                </a>
+            </h3>
 
             <p>Автор: {{ author }}</p>
 
             <p>Кількість сторінок: {{ pages }}</p>
+            
+            <slot name="details"></slot>
 
             <div class="reading-progress">
                 <p class="reading-progress__text">
@@ -430,12 +459,25 @@ const booksApp = Vue.createApp({
             statusFilter: 'all',
             busy: true,
             ready: false,
-            storageError: ''
+            storageError: '',
+
+            routeView: 'home',
+            selectedBookId: null
         };
     },
 
     computed: {
+        selectedBook() {
+            return this.books.find(
+                book => book.id === this.selectedBookId
+            ) ?? null;
+        },
+
         filteredBooks() {
+            if (this.routeView === 'detail') {
+                return this.selectedBook ? [this.selectedBook] : [];
+            }
+
             if (this.statusFilter === 'all') {
                 return this.books;
             }
@@ -443,6 +485,20 @@ const booksApp = Vue.createApp({
             return this.books.filter(
                 book => book.status === this.statusFilter
             );
+        },
+
+        pageTitle() {
+            if (this.routeView === 'detail') {
+                return 'Деталі книги';
+            }
+
+            const titles = {
+                planned: 'Книги у планах',
+                reading: 'Книги, які читаю',
+                completed: 'Прочитані книги'
+            };
+
+            return titles[this.statusFilter] ?? 'Мої книги';
         }
     },
 
@@ -467,6 +523,15 @@ const booksApp = Vue.createApp({
     },
 
     methods: {
+        // Зміна фільтра одночасно змінює адресу сторінки
+        changeStatusFilter() {
+            const path = this.statusFilter === 'all'
+                ? '/'
+                : '/status/' + this.statusFilter;
+
+            navigate(path);
+        },
+
         // Завантажує записи та оновлює список і навчальні підрахунки
         async refreshBooks() {
             const items = (await getAllItems()).map(toBookRecord);
@@ -559,6 +624,27 @@ const booksApp = Vue.createApp({
             );
         },
 
+        // Зберігає оцінку книги в IndexedDB
+        async updateRating(id, event) {
+            const book = this.books.find(book => book.id === id);
+
+            if (!book) {
+                return;
+            }
+
+            const value = event.currentTarget.elements
+                .namedItem('rating').value;
+
+            const updatedBook = {
+                ...book,
+                rating: value === '' ? null : Number(value)
+            };
+
+            await this.runBookAction(
+                () => updateItem(updatedBook)
+            );
+        },
+
         async removeBook(id) {
             await this.runBookAction(
                 () => deleteItem(id)
@@ -567,8 +653,8 @@ const booksApp = Vue.createApp({
     }
 });
 
-// Підключення Vue до наявного розділу «Мої книги»
-const booksVm = booksApp.mount('#my-books');
+// Підключення Vue до спільного контейнера сторінок SPA
+const booksVm = booksApp.mount('#app');
 
 // Тимчасове посилання на стан для обробників попередніх робіт
 const books = booksVm.books;
@@ -722,6 +808,7 @@ form.addEventListener('submit', async event => {
 
     if (saved) {
         form.reset();
+        navigate('/');
     }
 });
 
@@ -754,7 +841,7 @@ const booksCount = document.querySelector('#books-count');
 const completedCount = document.querySelector('#completed-count');
 
 // Оновлення статистики
-booksCount.textContent = `Усього книг: ${books.length}`;
+booksCount.textContent = books.length;
 
 // Підраховує сумарну кількість сторінок прочитаних книг
 function calculateReadPages(books) {
@@ -781,9 +868,162 @@ Vue.watch(
     ],
 
     ([total, completed]) => {
-        booksCount.textContent = `Усього книг: ${total}`;
-        completedCount.textContent = `Прочитано: ${completed}`;
+        booksCount.textContent = total;
+        completedCount.textContent = completed;
     },
 
     { immediate: true }
 );
+
+// Таблиця маршрутів: шаблон шляху та відповідна view-функція.
+// Сегменти :id і :status визначають параметри маршруту.
+const routes = [
+    { path: '/', view: renderHome },
+    { path: '/books/:id', view: renderBookDetail },
+    { path: '/status/:status', view: renderBooksByStatus },
+    { path: '/add', view: renderAddBook },
+    { path: '/search', view: renderSearch }
+];
+
+// Оновлює стан сторінки у спільному контейнері #app
+function showPage(view, status = 'all', bookId = null) {
+    booksVm.routeView = view;
+    booksVm.statusFilter = status;
+    booksVm.selectedBookId = bookId;
+}
+
+// Відображає всі книги
+function renderHome() {
+    showPage('home');
+}
+
+// Відображає окрему книгу
+function renderBookDetail(params) {
+    showPage('detail', 'all', Number(params.id));
+}
+
+// Відображає книги з відповідним статусом
+function renderBooksByStatus(params) {
+    const statuses = ['planned', 'reading', 'completed'];
+
+    if (!statuses.includes(params.status)) {
+        renderNotFound();
+        return;
+    }
+
+    showPage('status', params.status);
+}
+
+// Відображає наявну форму додавання
+function renderAddBook() {
+    showPage('add');
+}
+
+// Відображає наявний пошук через API
+function renderSearch() {
+    showPage('search');
+}
+
+// Відображає повідомлення про невідомий маршрут
+function renderNotFound() {
+    showPage('not-found');
+}
+
+// Знаходить маршрут і витягує параметри з поточного шляху
+function matchRoute(path) {
+    const pathParts = path.split('/').filter(Boolean);
+
+    for (const route of routes) {
+        const routeParts = route.path.split('/').filter(Boolean);
+
+        // Кількість сегментів повинна збігатися
+        if (routeParts.length !== pathParts.length) {
+            continue;
+        }
+
+        const params = {};
+
+        const isMatch = routeParts.every((part, index) => {
+            // Сегмент із двокрапкою є параметром маршруту
+            if (part.startsWith(':')) {
+                const paramName = part.slice(1);
+                params[paramName] = pathParts[index];
+
+                return true;
+            }
+
+            // Звичайні сегменти повинні збігатися
+            return part === pathParts[index];
+        });
+
+        if (isMatch) {
+            return {
+                view: route.view,
+                params: params
+            };
+        }
+    }
+
+    // Відповідний маршрут відсутній
+    return null;
+}
+
+// Визначає поточний маршрут і викликає його view-функцію
+function renderRoute() {
+    const path = window.location.hash.slice(1) || '/';
+    const match = matchRoute(path);
+
+    if (match) {
+        match.view(match.params);
+    } else {
+        renderNotFound();
+    }
+}
+
+// Змінює маршрут без перезавантаження HTML-документа
+function navigate(path) {
+    const nextHash = '#' + path;
+
+    if (window.location.hash === nextHash) {
+        renderRoute();
+        return;
+    }
+
+    window.location.hash = nextHash;
+}
+
+// Обробляє посилання меню та динамічно створених карток
+document.addEventListener('click', event => {
+    // Зберігаємо стандартне відкриття посилань у новій вкладці
+    if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.altKey
+    ) {
+        return;
+    }
+
+    const link = event.target.closest('a[data-link]');
+
+    if (!link) {
+        return;
+    }
+
+    const href = link.getAttribute('href');
+
+    if (!href || !href.startsWith('#/')) {
+        return;
+    }
+
+    event.preventDefault();
+    navigate(href.slice(1));
+});
+
+// Реагує на зміну хешу, зокрема через кнопки браузера
+window.addEventListener('hashchange', renderRoute);
+
+// Відображає сторінку за початковою адресою
+renderRoute();

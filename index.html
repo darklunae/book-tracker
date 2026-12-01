@@ -22,17 +22,17 @@
         <h1>Трекер прочитаних книг</h1>
 
         <nav>
-            <a href="#add-book">Додати книгу</a>
-            <a href="#my-books">Мої книги</a>
-            <a href="#api-search">Пошук книг</a>
-            <a href="#statistics">Статистика</a>
+            <a href="#/" data-link>Мої книги</a>
+            <a href="#/add" data-link>Додати книгу</a>
+            <a href="#/search" data-link>Пошук книг</a>
         </nav>
     </header>
 
     <div class="layout">
 
-        <main>
-            <section id="add-book">
+        <!-- Спільний контейнер сторінок SPA -->
+        <main id="app">
+            <section id="add-book" v-show="routeView === 'add'">
                 <h2>Додати книгу</h2>
 
                 <form id="book-form">
@@ -73,20 +73,27 @@
                 </form>
             </section>
 
-            <section id="my-books">
-                <h2>Мої книги</h2>
+            <section
+                    id="my-books"
+                    :class="{ 'book-details-page': routeView === 'detail' }"
+                    v-show="['home', 'status', 'detail'].includes(routeView)"
+            >
+                <h2>{{ pageTitle }}</h2>
 
-                <label for="status-filter">Фільтр за статусом:</label>
+                <div v-show="routeView !== 'detail'">
+                    <label for="status-filter">Фільтр за статусом:</label>
 
-                <select
-                        id="status-filter"
-                        v-model="statusFilter"
-                >
-                    <option value="all">Усі книги</option>
-                    <option value="planned">У планах</option>
-                    <option value="reading">Читаю</option>
-                    <option value="completed">Прочитано</option>
-                </select>
+                    <select
+                            id="status-filter"
+                            v-model="statusFilter"
+                            @change="changeStatusFilter"
+                    >
+                        <option value="all">Усі книги</option>
+                        <option value="planned">У планах</option>
+                        <option value="reading">Читаю</option>
+                        <option value="completed">Прочитано</option>
+                    </select>
+                </div>
 
                 <p v-if="busy">Виконується операція...</p>
 
@@ -95,7 +102,11 @@
                 </p>
 
                 <p v-if="ready && !busy && filteredBooks.length === 0">
-                    Немає книг для відображення.
+                    {{
+                        routeView === 'detail'
+                            ? 'Книгу не знайдено.'
+                            : 'Немає книг для відображення.'
+                    }}
                 </p>
 
                 <div class="cards" id="books-list">
@@ -112,11 +123,65 @@
                             @toggle="toggleStatus"
                             @remove="removeBook"
                             @progress="updateProgress"
-                    ></book-row>
+                    >
+                        <template #details>
+                            <div v-if="routeView === 'detail'">
+                                <div class="book-rating">
+                                    <span class="book-rating__label">Оцінка книги</span>
+
+                                    <span class="book-rating__value">
+                                        {{
+                                            book.rating === null
+                                                    ? 'Ще не оцінено'
+                                                    : book.rating + ' / 5'
+                                        }}
+                                    </span>
+                                </div>
+
+                                <form
+                                        class="book-rating-form"
+                                        @submit.prevent="updateRating(book.id, $event)"
+                                >
+                                    <label :for="'book-rating-' + book.id">
+                                        Ваша оцінка:
+                                    </label>
+
+                                    <div class="book-rating-controls">
+                                        <select
+                                                :id="'book-rating-' + book.id"
+                                                name="rating"
+                                                :value="book.rating ?? ''"
+                                                :disabled="busy || !ready"
+                                        >
+                                            <option value="">Не оцінено</option>
+                                            <option value="1">1 / 5</option>
+                                            <option value="2">2 / 5</option>
+                                            <option value="3">3 / 5</option>
+                                            <option value="4">4 / 5</option>
+                                            <option value="5">5 / 5</option>
+                                        </select>
+
+                                        <button
+                                                type="submit"
+                                                :disabled="busy || !ready"
+                                        >
+                                            Зберегти оцінку
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+                        </template>
+                    </book-row>
                 </div>
+
+                <p v-if="routeView === 'detail'" class="book-details-back">
+                    <a href="#/" data-link class="back-link">
+                        ← До списку книг
+                    </a>
+                </p>
             </section>
 
-            <section id="api-search">
+            <section id="api-search" v-show="routeView === 'search'">
                 <h2>Пошук книг</h2>
 
                 <label for="api-search-input">Назва книги:</label>
@@ -127,13 +192,15 @@
                         placeholder="Введіть назву книги"
                 >
 
-                <button type="button" id="api-search-button">
-                    Знайти книгу
-                </button>
+                <div class="search-actions">
+                    <button type="button" id="api-search-button">
+                        Знайти книгу
+                    </button>
 
-                <button type="button" id="refresh-button">
-                    Оновити
-                </button>
+                    <button type="button" id="refresh-button">
+                        Оновити
+                    </button>
+                </div>
 
                 <p id="loading-message" hidden>
                     Завантаження...
@@ -143,12 +210,37 @@
 
                 <div class="cards" id="search-results-list"></div>
             </section>
+
+            <section v-if="routeView === 'not-found'" class="not-found-page">
+                <span class="not-found-code">404</span>
+
+                <h2>Сторінку не знайдено</h2>
+
+                <p>
+                    Такої сторінки немає. Перевірте адресу
+                    або поверніться до своєї бібліотеки.
+                </p>
+
+                <a href="#/" data-link class="not-found-link">
+                    ← До списку книг
+                </a>
+            </section>
         </main>
 
         <aside id="statistics">
             <h2>Статистика читання</h2>
-            <p id="books-count">Усього книг: 0</p>
-            <p id="completed-count">Прочитано: 0</p>
+
+            <div class="statistics-list">
+                <div class="statistics-row">
+                    <span>Усього книг</span>
+                    <strong id="books-count">0</strong>
+                </div>
+
+                <div class="statistics-row statistics-row--completed">
+                    <span>Прочитано</span>
+                    <strong id="completed-count">0</strong>
+                </div>
+            </div>
         </aside>
 
     </div>
